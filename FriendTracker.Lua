@@ -1,6 +1,6 @@
 
 -- Friend Activity Tracker
--- Online friends only; no account cookies required.
+-- Online-friend tracking and manual status checks.
 
 local Players = game:GetService("Players")
 local SocialService = game:GetService("SocialService")
@@ -70,6 +70,7 @@ local function updateFriendList()
             current[id] = friend
 
             local activity = "Online"
+
             if friend.PlaceId then
                 activity = "Playing: " ..
                     tostring(friend.LastLocation or "Unknown experience")
@@ -102,7 +103,6 @@ local function updateFriendList()
 
     onlineFriends = current
 
-    -- Start a reminder timer when a friend first appears online.
     if trackerEnabled then
         local now = os.clock()
 
@@ -129,7 +129,6 @@ local function updateFriendList()
             end
         end
 
-        -- Remove timers for friends who went offline.
         for id in pairs(trackedFriends) do
             if not current[id] then
                 trackedFriends[id] = nil
@@ -140,6 +139,7 @@ local function updateFriendList()
     return true
 end
 
+-- Reminder interval
 Tab:CreateDropdown({
     Name = "Reminder delay",
     Options = {"300 seconds", "600 seconds"},
@@ -156,6 +156,7 @@ Tab:CreateDropdown({
     end
 })
 
+-- Refresh friends
 Tab:CreateButton({
     Name = "Refresh friends",
 
@@ -166,6 +167,7 @@ Tab:CreateButton({
     end
 })
 
+-- Enable / disable tracker
 Tab:CreateToggle({
     Name = "Enable tracker",
     CurrentValue = false,
@@ -191,14 +193,13 @@ Tab:CreateToggle({
                 and generation == thisGeneration do
 
                 updateFriendList()
-
-                -- Roblox's online-friend results have a 30-second cache.
                 task.wait(30)
             end
         end)
     end
 })
 
+-- Username / UserID input
 Tab:CreateInput({
     Name = "Friend username or UserID",
     PlaceholderText = "Exact username or numeric UserID",
@@ -209,11 +210,63 @@ Tab:CreateInput({
     end
 })
 
+-- NEW: Check friend status
+Tab:CreateButton({
+    Name = "Check friend status",
+
+    Callback = function()
+        local query = string.gsub(
+            inviteQuery,
+            "^%s*(.-)%s*$",
+            "%1"
+        )
+
+        if query == "" then
+            notify("Friend Status", "Enter a username or UserID first.")
+            return
+        end
+
+        if not updateFriendList() then
+            notify("Friend Status", "Couldn't refresh the online-friends list.")
+            return
+        end
+
+        for id, friend in pairs(onlineFriends) do
+            local matches
+
+            if query:match("^%d+$") then
+                matches = id == query
+            else
+                matches = string.lower(tostring(friend.UserName))
+                    == string.lower(query)
+            end
+
+            if matches then
+                notify(
+                    "Friend Status",
+                    tostring(friend.UserName) .. " is ONLINE."
+                )
+                return
+            end
+        end
+
+        notify(
+            "Friend Status",
+            "Not listed as online. They may be offline or their presence may be unavailable."
+        )
+    end
+})
+
+-- Invite friend
 Tab:CreateButton({
     Name = "Invite friend",
 
     Callback = function()
-        local query = string.gsub(inviteQuery, "^%s*(.-)%s*$", "%1")
+        local query = string.gsub(
+            inviteQuery,
+            "^%s*(.-)%s*$",
+            "%1"
+        )
 
         if query == "" then
             notify("Invite", "Enter a username or UserID first.")
@@ -228,17 +281,16 @@ Tab:CreateButton({
                     selectedFriend = friend
                     break
                 end
-            elseif string.lower(friend.UserName) == string.lower(query) then
+            elseif string.lower(tostring(friend.UserName))
+                == string.lower(query) then
+
                 selectedFriend = friend
                 break
             end
         end
 
         if not selectedFriend then
-            notify(
-                "Invite",
-                "No matching online friend. Use their exact username or UserID."
-            )
+            notify("Invite", "No matching online friend found.")
             return
         end
 
@@ -252,7 +304,10 @@ Tab:CreateButton({
         end)
 
         if not canCheck or not canInvite then
-            notify("Invite", "Roblox says this friend can't be invited right now.")
+            notify(
+                "Invite",
+                "Roblox says this friend can't be invited right now."
+            )
             return
         end
 
@@ -273,4 +328,3 @@ Tab:CreateButton({
 })
 
 updateFriendList()
-
