@@ -1,10 +1,10 @@
 
--- Friend Activity Tracker V4
--- Username-only watchlist, online notifications,
--- online-friend tracking and manual status checks.
+-- Friend Activity Tracker
+-- Online friends, username watchlist, reminders and invites.
 
 local Players = game:GetService("Players")
 local SocialService = game:GetService("SocialService")
+local CoreGui = game:GetService("CoreGui")
 
 local LocalPlayer = Players.LocalPlayer
 
@@ -14,18 +14,21 @@ local Rayfield = loadstring(game:HttpGet(
 ))()
 
 local Window = Rayfield:CreateWindow({
-    Name = "Friend Activity Tracker V4",
-    LoadingTitle = "Friend Tracker",
-    LoadingSubtitle = "Online friends",
+    Name = "Friend Activity Tracker",
+    LoadingTitle = "Friend Activity Tracker",
+    LoadingSubtitle = "Online friend monitoring",
     ConfigurationSaving = {
         Enabled = false
     },
     KeySystem = false
 })
 
-local Tab = Window:CreateTab("Tracker")
+-- Three tabs
+local MainTab = Window:CreateTab("Main")
+local WatchlistTab = Window:CreateTab("Watchlist")
+local SettingsTab = Window:CreateTab("Settings")
 
--- Settings
+-- State
 local trackerEnabled = false
 local reminderDelay = 300
 local generation = 0
@@ -35,22 +38,23 @@ local trackedFriends = {}
 local trackedTargets = {}
 
 local inviteQuery = ""
+local statusQuery = ""
 local targetQuery = ""
 
 local MAX_TRACKED_TARGETS = 10
 
--- UI elements
-local FriendList = Tab:CreateParagraph({
+-- UI labels
+local FriendList = MainTab:CreateParagraph({
     Title = "Online Friends",
     Content = "Press Refresh to load your online friends."
 })
 
-local TargetList = Tab:CreateParagraph({
+local TargetList = WatchlistTab:CreateParagraph({
     Title = "Tracked Friends (0/10)",
     Content = "No tracked users yet."
 })
 
-local StatusLabel = Tab:CreateLabel("Tracker: OFF")
+local StatusLabel = MainTab:CreateLabel("Tracker: OFF")
 
 -- Notifications
 local function notify(title, content)
@@ -61,8 +65,23 @@ local function notify(title, content)
     })
 end
 
--- Find online friend by exact username or UserID
+-- Trim input
+local function trim(value)
+    return string.gsub(
+        tostring(value or ""),
+        "^%s*(.-)%s*$",
+        "%1"
+    )
+end
+
+-- Find online friend by username or UserID
 local function findOnlineFriend(query)
+    query = trim(query)
+
+    if query == "" then
+        return nil, nil
+    end
+
     local isUserId = query:match("^%d+$") ~= nil
 
     for id, friend in pairs(onlineFriends) do
@@ -71,8 +90,9 @@ local function findOnlineFriend(query)
         if isUserId then
             matches = id == query
         else
-            matches = string.lower(tostring(friend.UserName or ""))
-                == string.lower(query)
+            matches = string.lower(
+                tostring(friend.UserName or "")
+            ) == string.lower(query)
         end
 
         if matches then
@@ -83,14 +103,22 @@ local function findOnlineFriend(query)
     return nil, nil
 end
 
+-- Count tracked usernames
+local function getTargetCount()
+    local count = 0
+
+    for _ in pairs(trackedTargets) do
+        count += 1
+    end
+
+    return count
+end
+
 -- Update watchlist display
 local function updateTargetList()
     local lines = {}
-    local count = 0
 
     for _, target in pairs(trackedTargets) do
-        count += 1
-
         local status = target.wasListed
             and "Listed online"
             or "Not currently listed"
@@ -104,14 +132,19 @@ local function updateTargetList()
     table.sort(lines)
 
     TargetList:Set({
-        Title = "Tracked Friends (" .. count .. "/" .. MAX_TRACKED_TARGETS .. ")",
+        Title = "Tracked Friends ("
+            .. getTargetCount()
+            .. "/"
+            .. MAX_TRACKED_TARGETS
+            .. ")",
+
         Content = #lines > 0
             and table.concat(lines, "\n")
             or "No tracked users yet."
     })
 end
 
--- Check watched usernames against online friends
+-- Watchlist presence checks
 local function updateTrackedTargets(current)
     local onlineByUsername = {}
 
@@ -133,12 +166,13 @@ local function updateTrackedTargets(current)
                 notify(
                     "Friend appeared online!",
                     tostring(friend.UserName or target.username)
-                        .. " is now listed as online."
+                        .. " appeared in your online-friends results."
                 )
             end
 
             target.wasListed = true
             target.missedChecks = 0
+
             target.username = tostring(
                 friend.UserName or target.username
             )
@@ -147,7 +181,7 @@ local function updateTrackedTargets(current)
             target.missedChecks += 1
 
             -- Require two successful missing checks
-            -- before allowing another appearance notification.
+            -- before resetting the target's listed status.
             if target.missedChecks >= 2 then
                 target.wasListed = false
                 target.missedChecks = 0
@@ -165,12 +199,9 @@ local function updateFriendList()
     end)
 
     if not success then
-        onlineFriends = {}
-
         FriendList:Set({
             Title = "Online Friends",
-            Content = "Couldn't retrieve friends: "
-                .. tostring(result)
+            Content = "Refresh failed: " .. tostring(result)
         })
 
         return false
@@ -216,8 +247,7 @@ local function updateFriendList()
     if #lines == 0 then
         FriendList:Set({
             Title = "Online Friends",
-            Content = "No online friends found.\n"
-                .. "Offline friends aren't returned by this API."
+            Content = "No online friends returned by Roblox."
         })
     else
         FriendList:Set({
@@ -228,12 +258,12 @@ local function updateFriendList()
 
     onlineFriends = current
 
-    -- Update username watchlist
+    -- Watchlist notifications
     if trackerEnabled then
         updateTrackedTargets(current)
     end
 
-    -- Existing reminder tracking
+    -- Reminder tracking
     if trackerEnabled then
         local now = os.clock()
 
@@ -256,11 +286,11 @@ local function updateFriendList()
                 tracked.reminded = true
 
                 notify(
-                    "Friend is still online",
+                    "Friend is still listed online",
                     tracked.username
-                        .. " has been listed as online for at least "
-                        .. tostring(math.floor(reminderDelay / 60))
-                        .. " minutes."
+                        .. " has been listed for at least "
+                        .. tostring(reminderDelay / 60)
+                        .. " minutes since tracking began."
                 )
             end
         end
@@ -275,46 +305,29 @@ local function updateFriendList()
     return true
 end
 
--- Reminder interval
-local reminderOptions = {
-    ["5-minute reminder"] = 300,
-    ["10-minute reminder"] = 600
-}
+-- MAIN TAB
 
-Tab:CreateDropdown({
-    Name = "Reminder delay",
-    Options = {
-        "5-minute reminder",
-        "10-minute reminder"
-    },
-    CurrentOption = {"5-minute reminder"},
-    MultipleOptions = false,
+MainTab:CreateSection("Friend Activity")
 
-    Callback = function(option)
-        if typeof(option) == "table" then
-            option = option[1]
-        end
-
-        reminderDelay = reminderOptions[tostring(option)] or 300
-    end
-})
-
--- Refresh friends
-Tab:CreateButton({
+MainTab:CreateButton({
     Name = "Refresh friends",
 
     Callback = function()
         if updateFriendList() then
             notify(
-                "Friend Tracker",
+                "Friend Activity Tracker",
                 "Friend list refreshed."
+            )
+        else
+            notify(
+                "Refresh failed",
+                "Roblox did not return the online-friends list."
             )
         end
     end
 })
 
--- Enable / disable tracker
-Tab:CreateToggle({
+MainTab:CreateToggle({
     Name = "Enable tracker",
     CurrentValue = false,
 
@@ -326,10 +339,11 @@ Tab:CreateToggle({
 
         if not value then
             trackedFriends = {}
+
             StatusLabel:Set("Tracker: OFF")
 
             notify(
-                "Friend Tracker",
+                "Friend Activity Tracker",
                 "Tracking stopped."
             )
 
@@ -339,8 +353,8 @@ Tab:CreateToggle({
         StatusLabel:Set("Tracker: ON")
 
         notify(
-            "Friend Tracker",
-            "Tracking started."
+            "Friend Activity Tracker",
+            "Tracking started. Refreshing every 30 seconds."
         )
 
         task.spawn(function()
@@ -354,65 +368,20 @@ Tab:CreateToggle({
     end
 })
 
--- Existing username / UserID input
-Tab:CreateInput({
-    Name = "Friend username or UserID",
-    PlaceholderText = "Exact username or numeric UserID",
-    RemoveTextAfterFocusLost = false,
+MainTab:CreateLabel(
+    "The tracker refreshes every 30 seconds while enabled."
+)
 
-    Callback = function(text)
-        inviteQuery = text or ""
-    end
-})
+MainTab:CreateLabel(
+    "Presence information depends on what Roblox returns."
+)
 
--- Check friend status
-Tab:CreateButton({
-    Name = "Check friend status",
+-- WATCHLIST TAB
 
-    Callback = function()
-        local query = string.gsub(
-            inviteQuery,
-            "^%s*(.-)%s*$",
-            "%1"
-        )
+WatchlistTab:CreateSection("Username Watchlist")
 
-        if query == "" then
-            notify(
-                "Friend Status",
-                "Enter a username or UserID first."
-            )
-            return
-        end
-
-        if not updateFriendList() then
-            notify(
-                "Friend Status",
-                "Couldn't refresh the online-friends list."
-            )
-            return
-        end
-
-        local friend = findOnlineFriend(query)
-
-        if friend then
-            notify(
-                "Friend Status",
-                tostring(friend.UserName) .. " is ONLINE."
-            )
-            return
-        end
-
-        notify(
-            "Friend Status",
-            "Not listed as online. They may be offline "
-                .. "or their presence may be unavailable."
-        )
-    end
-})
-
--- Username watchlist input
-Tab:CreateInput({
-    Name = "Tracked Friend Username",
+WatchlistTab:CreateInput({
+    Name = "Friend username",
     PlaceholderText = "Enter exact Roblox username",
     RemoveTextAfterFocusLost = false,
 
@@ -421,24 +390,21 @@ Tab:CreateInput({
     end
 })
 
--- Add tracked username
-Tab:CreateButton({
-    Name = "Add tracked user",
+WatchlistTab:CreateButton({
+    Name = "Add tracked username",
 
     Callback = function()
-        local username = string.gsub(
-            targetQuery,
-            "^%s*(.-)%s*$",
-            "%1"
-        )
+        local username = trim(targetQuery)
 
-        if #username < 3 or #username > 20
+        if #username < 3
+            or #username > 20
             or not username:match("^[%w_]+$") then
 
             notify(
                 "Watchlist",
                 "Enter a valid Roblox username."
             )
+
             return
         end
 
@@ -447,48 +413,49 @@ Tab:CreateButton({
         if trackedTargets[key] then
             notify(
                 "Watchlist",
-                "This username is already tracked."
+                "That username is already tracked."
             )
+
             return
         end
 
-        local count = 0
-
-        for _ in pairs(trackedTargets) do
-            count += 1
-        end
-
-        if count >= MAX_TRACKED_TARGETS then
+        if getTargetCount() >= MAX_TRACKED_TARGETS then
             notify(
                 "Watchlist",
-                "Maximum of 10 users reached."
+                "The maximum of 10 usernames has been reached."
             )
+
             return
         end
 
-        -- Establish initial online status
+        -- Establish the initial status
         if not updateFriendList() then
             notify(
                 "Watchlist",
-                "Couldn't refresh the friend list."
+                "Couldn't refresh the online-friends list."
             )
+
             return
         end
 
-        local alreadyOnline = false
+        local alreadyListed = false
         local actualUsername = username
 
         for _, friend in pairs(onlineFriends) do
-            if string.lower(tostring(friend.UserName or "")) == key then
-                alreadyOnline = true
+            if string.lower(
+                tostring(friend.UserName or "")
+            ) == key then
+
+                alreadyListed = true
                 actualUsername = tostring(friend.UserName)
+
                 break
             end
         end
 
         trackedTargets[key] = {
             username = actualUsername,
-            wasListed = alreadyOnline,
+            wasListed = alreadyListed,
             missedChecks = 0
         }
 
@@ -501,28 +468,34 @@ Tab:CreateButton({
     end
 })
 
--- Remove tracked username
-Tab:CreateButton({
-    Name = "Remove tracked user",
+WatchlistTab:CreateInput({
+    Name = "Username to remove",
+    PlaceholderText = "Enter tracked username",
+    RemoveTextAfterFocusLost = false,
+
+    Callback = function(text)
+        targetQuery = text or ""
+    end
+})
+
+WatchlistTab:CreateButton({
+    Name = "Remove tracked username",
 
     Callback = function()
-        local username = string.gsub(
-            targetQuery,
-            "^%s*(.-)%s*$",
-            "%1"
-        )
-
+        local username = trim(targetQuery)
         local key = string.lower(username)
 
         if not trackedTargets[key] then
             notify(
                 "Watchlist",
-                "Username isn't being tracked."
+                "That username isn't being tracked."
             )
+
             return
         end
 
         trackedTargets[key] = nil
+
         updateTargetList()
 
         notify(
@@ -532,30 +505,135 @@ Tab:CreateButton({
     end
 })
 
--- Invite friend
-Tab:CreateButton({
+WatchlistTab:CreateLabel(
+    "Maximum: 10 usernames."
+)
+
+WatchlistTab:CreateLabel(
+    "Notifications occur when a watched username appears in your online-friends results."
+)
+
+-- SETTINGS TAB
+
+SettingsTab:CreateSection("Reminder Settings")
+
+local reminderOptions = {
+    ["5-minute reminder"] = 300,
+    ["10-minute reminder"] = 600
+}
+
+SettingsTab:CreateDropdown({
+    Name = "Reminder interval",
+
+    Options = {
+        "5-minute reminder",
+        "10-minute reminder"
+    },
+
+    CurrentOption = {"5-minute reminder"},
+    MultipleOptions = false,
+
+    Callback = function(option)
+        if typeof(option) == "table" then
+            option = option[1]
+        end
+
+        reminderDelay =
+            reminderOptions[tostring(option)] or 300
+
+        notify(
+            "Reminder Settings",
+            "Reminder interval updated."
+        )
+    end
+})
+
+SettingsTab:CreateSection("Friend Status")
+
+SettingsTab:CreateInput({
+    Name = "Username or UserID",
+    PlaceholderText = "Exact username or numeric UserID",
+    RemoveTextAfterFocusLost = false,
+
+    Callback = function(text)
+        statusQuery = text or ""
+    end
+})
+
+SettingsTab:CreateButton({
+    Name = "Check friend status",
+
+    Callback = function()
+        local query = trim(statusQuery)
+
+        if query == "" then
+            notify(
+                "Friend Status",
+                "Enter a username or UserID first."
+            )
+
+            return
+        end
+
+        if not updateFriendList() then
+            notify(
+                "Friend Status",
+                "Couldn't refresh the online-friends list."
+            )
+
+            return
+        end
+
+        local friend = findOnlineFriend(query)
+
+        if friend then
+            notify(
+                "Friend Status",
+                tostring(friend.UserName) .. " is listed online."
+            )
+        else
+            notify(
+                "Friend Status",
+                "Not listed as online. They may be offline "
+                    .. "or their presence may be unavailable."
+            )
+        end
+    end
+})
+
+SettingsTab:CreateSection("Game Invites")
+
+SettingsTab:CreateInput({
+    Name = "Invite username or UserID",
+    PlaceholderText = "Exact username or numeric UserID",
+    RemoveTextAfterFocusLost = false,
+
+    Callback = function(text)
+        inviteQuery = text or ""
+    end
+})
+
+SettingsTab:CreateButton({
     Name = "Invite friend",
 
     Callback = function()
-        local query = string.gsub(
-            inviteQuery,
-            "^%s*(.-)%s*$",
-            "%1"
-        )
+        local query = trim(inviteQuery)
 
         if query == "" then
             notify(
                 "Invite",
                 "Enter a username or UserID first."
             )
+
             return
         end
 
         if not updateFriendList() then
             notify(
                 "Invite",
-                "Couldn't refresh the friend list."
+                "Couldn't refresh the online-friends list."
             )
+
             return
         end
 
@@ -564,8 +642,9 @@ Tab:CreateButton({
         if not selectedFriend then
             notify(
                 "Invite",
-                "No matching online friend found."
+                "No matching online friend was found."
             )
+
             return
         end
 
@@ -576,6 +655,7 @@ Tab:CreateButton({
                 "Invite",
                 "Invalid friend UserID."
             )
+
             return
         end
 
@@ -591,6 +671,7 @@ Tab:CreateButton({
                 "Invite",
                 "Roblox says this friend can't be invited right now."
             )
+
             return
         end
 
@@ -619,5 +700,69 @@ Tab:CreateButton({
     end
 })
 
--- Initial refresh
+-- SCROLLING SUPPORT
+-- Configure Rayfield's vertical content ScrollingFrames.
+-- Do not alter horizontal tab selectors.
+
+local function configureScrollingFrames(container)
+    local success, descendants = pcall(function()
+        return container:GetDescendants()
+    end)
+
+    if not success then
+        return
+    end
+
+    for _, object in ipairs(descendants) do
+        if object:IsA("ScrollingFrame") then
+            local verticalLayout = false
+
+            for _, child in ipairs(object:GetChildren()) do
+                if child:IsA("UIListLayout")
+                    and child.FillDirection == Enum.FillDirection.Vertical then
+
+                    verticalLayout = true
+                    break
+                end
+            end
+
+            if verticalLayout then
+                pcall(function()
+                    object.Active = true
+                    object.ScrollingEnabled = true
+                    object.ScrollingDirection =
+                        Enum.ScrollingDirection.Y
+
+                    object.AutomaticCanvasSize =
+                        Enum.AutomaticSize.Y
+
+                    object.ScrollBarThickness = 8
+                    object.ScrollBarImageTransparency = 0
+                    object.ScrollBarImageColor3 =
+                        Color3.fromRGB(120, 140, 255)
+
+                    object.VerticalScrollBarInset =
+                        Enum.ScrollBarInset.ScrollBar
+                end)
+            end
+        end
+    end
+end
+
+-- Rayfield may parent its GUI to CoreGui or PlayerGui.
+task.spawn(function()
+    for _ = 1, 20 do
+        configureScrollingFrames(CoreGui)
+        configureScrollingFrames(LocalPlayer:WaitForChild("PlayerGui"))
+
+        task.wait(0.5)
+    end
+end)
+
+-- Initial friend list refresh
 updateFriendList()
+
+notify(
+    "Friend Activity Tracker",
+    "Loaded successfully."
+)
